@@ -78,6 +78,11 @@ public class MainModuleEngineImpl extends Engine
 	protected boolean initialized = false;
 
 	/**
+	 * Is {@code true} once {@link #clean()} has run, so queued registrations skip initialisation.
+	 */
+	private boolean closed = false;
+
+	/**
 	 * Creates the engine and brings the whole module graph up.
 	 * <p>
 	 * Loads the main configuration, registers the initial scene, runs every {@code main} entrypoint, and starts the
@@ -199,52 +204,83 @@ public class MainModuleEngineImpl extends Engine
 	@Override
 	public CompletableFuture<Void> registerMainCallback(MainCallback mainCallback)
 	{
-		if (!this.callbackExecutor.isShutdown())
-		{
-			return CompletableFuture.runAsync(() -> {
-						this.mainCallbacks.add(mainCallback);
-						mainCallback.init();
-					}, this.callbackExecutor)
-					.whenCompleteAsync((Void _, Throwable t) -> {
-						if (t != null)
-						{
-							this.throwError(t, "Exception called during Main Callback Initialization");
-						}
-					}, this.callbackExecutor);
-		} else
+		if (this.callbackExecutor.isShutdown())
 		{
 			this.logger.info("Attempted to register Main Callback after shutdown, ignoring.");
 			return CompletableFuture.completedFuture(null);
 		}
+		CompletableFuture<Void> result = new CompletableFuture<>();
+		try
+		{
+			this.callbackExecutor.execute(() -> {
+				if (this.closed)
+				{
+					this.logger.info("Attempted to register Main Callback after shutdown, ignoring.");
+					result.complete(null);
+					return;
+				}
+				try
+				{
+					this.mainCallbacks.add(mainCallback);
+					mainCallback.init();
+					result.complete(null);
+				} catch (Throwable t)
+				{
+					this.throwError(t, "Exception called during Main Callback Initialization");
+					result.completeExceptionally(t);
+				}
+			});
+		} catch (RejectedExecutionException ex)
+		{
+			this.logger.info("Attempted to register Main Callback after shutdown, ignoring.");
+			return CompletableFuture.completedFuture(null);
+		}
+		return result;
 	}
 
 	@Override
 	public CompletableFuture<Void> registerSceneCallbackGenerator(Function<Scene, SceneCallback> sceneCallbackGenerator)
 	{
-		if (!this.callbackExecutor.isShutdown())
-		{
-			return CompletableFuture.runAsync(() -> {
-						this.sceneCallbacks.put(sceneCallbackGenerator,
-								this.scenes.stream().map(sceneCallbackGenerator)
-										.collect(Collectors.toCollection(ArrayList::new)));
-						this.sceneCallbacks.get(sceneCallbackGenerator).forEach(SceneCallback::init);
-					}, this.callbackExecutor)
-					.whenCompleteAsync((Void _, Throwable t) -> {
-						if (t != null)
-						{
-							this.throwError(t, "Exception called during Scene Callback Generation");
-						}
-					}, this.callbackExecutor);
-		} else
+		if (this.callbackExecutor.isShutdown())
 		{
 			this.logger.info("Attempted to register Scene Callback Generator after shutdown, ignoring.");
 			return CompletableFuture.completedFuture(null);
 		}
+		CompletableFuture<Void> result = new CompletableFuture<>();
+		try
+		{
+			this.callbackExecutor.execute(() -> {
+				if (this.closed)
+				{
+					this.logger.info("Attempted to register Scene Callback Generator after shutdown, ignoring.");
+					result.complete(null);
+					return;
+				}
+				try
+				{
+					this.sceneCallbacks.put(sceneCallbackGenerator,
+							this.scenes.stream().map(sceneCallbackGenerator)
+									.collect(Collectors.toCollection(ArrayList::new)));
+					this.sceneCallbacks.get(sceneCallbackGenerator).forEach(SceneCallback::init);
+					result.complete(null);
+				} catch (Throwable t)
+				{
+					this.throwError(t, "Exception called during Scene Callback Generation");
+					result.completeExceptionally(t);
+				}
+			});
+		} catch (RejectedExecutionException ex)
+		{
+			this.logger.info("Attempted to register Scene Callback Generator after shutdown, ignoring.");
+			return CompletableFuture.completedFuture(null);
+		}
+		return result;
 	}
 
 	@Override
 	public void clean()
 	{
+		this.closed = true;
 		if (this.callbackLoopHandler != null)
 			this.callbackLoopHandler.cancel(false);
 		for (Iterator<MainCallback> it = this.mainCallbacks.iterator(); it.hasNext(); )
