@@ -1,6 +1,7 @@
 /**
  * Curved Spacetime is a work-in-progress easy-to-use modular simulator for General Relativity.<br>
  * Copyright (C) 2023-2026 Angelina Michalek / Anthony Michalek (Codetoil)<br>
+ * Copyright (C) 2026 Beehtrix <walkin_danger@hotmail.com><br>
  * <br>
  * This file is part of Curved Spacetime<br>
  * <br>
